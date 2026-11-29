@@ -397,6 +397,25 @@ mod imp {
         }
     }
 
+    /// macOS：放一个文件 URL（和访达里 ⌘C 一个文件一样），访达、聊天软件里粘贴得到这个文件。
+    #[cfg(target_os = "macos")]
+    pub fn set_file(path: &Path) -> Result<(), ClipboardError> {
+        use objc2::runtime::ProtocolObject;
+        use objc2_app_kit::{NSPasteboard, NSPasteboardWriting};
+        use objc2_foundation::{NSArray, NSString, NSURL};
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+        let obj: objc2::rc::Retained<ProtocolObject<dyn NSPasteboardWriting>> = ProtocolObject::from_retained(url);
+        let pb = NSPasteboard::generalPasteboard();
+        pb.clearContents();
+        if pb.writeObjects(&NSArray::from_retained_slice(&[obj])) {
+            Ok(())
+        } else {
+            Err(ClipboardError("写入文件失败".into()))
+        }
+    }
+
+    // Linux（M12）：先放路径文字
+    #[cfg(not(target_os = "macos"))]
     pub fn set_file(path: &Path) -> Result<(), ClipboardError> {
         super::set_text(&path.to_string_lossy())
     }
@@ -460,5 +479,23 @@ mod tests {
         let rgba = [255u8, 0, 0, 255].repeat(4);
         let clip = ImageClip { width: 2, height: 2, rgba: &rgba, png: b"\x89PNG", file: None };
         set_image(&clip).unwrap();
+    }
+
+    /// 真的写一次剪贴板：放文件 → 读回 file URL → 还原原来的内容。
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn writes_file_url_to_pasteboard() {
+        use objc2_app_kit::NSPasteboard;
+        use objc2_foundation::NSString;
+        let saved = snapshot().unwrap();
+        let path = std::env::temp_dir().join("snapmind 剪贴板测试.mp4");
+        std::fs::write(&path, b"x").unwrap();
+        set_file(&path).unwrap();
+        let url = NSPasteboard::generalPasteboard().stringForType(&NSString::from_str("public.file-url")).map(|s| s.to_string());
+        restore(&saved).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let url = url.expect("剪贴板里应有 public.file-url");
+        assert!(url.starts_with("file:///") && url.ends_with("%E6%B5%8B%E8%AF%95.mp4"), "{url}");
     }
 }

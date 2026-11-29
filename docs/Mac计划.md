@@ -27,15 +27,15 @@
 | 截屏权限 | 不需要 | 屏幕录制（TCC）：`CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess`，设置 → 通用 → 系统权限 | ✅ |
 | 遮罩 / 贴图窗口 | Win32 扩展样式 | AppKit：`collectionBehavior`、`NSScreenSaverWindowLevel`、`orderFrontRegardless`、`sharingType` | ✅ |
 | 坐标 | 物理像素 | tao 约定：显示器位置 = 点 × 该显示器缩放；放窗口用 Logical 坐标 | ✅（混合缩放未测） |
-| 剪贴板 文字 / HTML / 图片 | Win32 多格式 | arboard（文字、HTML、图片） | 基本可用；「粘贴成文件」未做 |
+| 剪贴板 文字 / HTML / 图片 / 文件 | Win32 多格式 | arboard（文字、HTML、图片）；录屏文件用 NSPasteboard 放 file URL | ✅（截图复制按系统惯例只放图片） |
 | 密钥 | Credential Manager | Keychain（keyring 自带） | ✅ |
 | 系统界面语言 | `GetUserPreferredUILanguages` | `NSLocale.preferredLanguages`（地区：`NSLocale.currentLocale.regionCode`） | ✅ |
 | 窗口吸附 | EnumWindows + UI Automation | `CGWindowListCopyWindowInfo` + AXUIElement（辅助功能权限） | ✅ 代码完成，待真机验收 |
 | 划词 | UI Automation + 模拟 Ctrl+C | AX `kAXSelectedTextAttribute` + 模拟 ⌘C（CGEvent） | ✅ 代码完成，待真机验收 |
 | 鼠标微移 / 位置 / 滚轮 | SendInput | CGEvent / `CGWarpMouseCursorPosition` | ✅ 代码完成，待真机验收 |
 | 长截图自动滚动 | 发滚轮消息 | CGEvent 滚轮直接投给目标进程（辅助功能权限） | ✅ 代码完成，待真机验收 |
-| 录屏 | 逐帧截 + Media Foundation + WASAPI | SCStream（视频 + 系统声音）+ AVAssetWriter | 编码、取帧 ✅；系统声音待真机验证 |
-| 开机自启 | 注册表（autostart 插件） | LaunchAgent（同一插件） | 未验证 MAC-1.4 |
+| 录屏 | 逐帧截 + Media Foundation + WASAPI | SCStream（视频 + 系统声音）+ AVAssetWriter | ✅ 应用内全流程自测通过；截图界面里完整录一段待用户点验 |
+| 开机自启 | 注册表（autostart 插件） | LaunchAgent（同一插件） | ✅ |
 | 安装包 / 更新 | NSIS + updater（windows-x86_64） | dmg + updater（darwin-aarch64） | 脚本 ✅；密钥 / Developer ID 待用户 |
 | 签名 | 无 | 本机自签名「SnapMind Local Signing」；对外发布需 Developer ID + 公证 | 本机 ✅ / 发布待用户 |
 
@@ -52,10 +52,13 @@
 - [x] **MAC-1.3** 显示语言跟随系统：Mac 上用 `NSLocale.preferredLanguages` 取首选语言。验收：从访达启动、系统语言中文时界面是中文。
 - [ ] **MAC-1.4** 逐项真机点验已有功能：标注、贴图、复制图片 / 文字 / 表格 HTML、保存、本地 OCR（ONNX Runtime 在 Mac 上实际识别一次）、翻译、开机自启、悬浮球。发现问题当场修。
   - ✅ 本地 OCR：ort 默认在 macOS 挂 CoreML 导致乱码，改为只用 CPU；评测和 Windows 一致，平均 78 ms。
-  - 待用户点验（需要截图交互）：标注、贴图、复制、保存、应用内识别、翻译、开机自启、悬浮球。
+  - ✅ 开机自启：`~/Library/LaunchAgents/SnapMind.plist` 指向 `/Applications/SnapMind.app/Contents/MacOS/snapmind --autostart`；`launchctl kickstart gui/501/SnapMind`（和登录时同一路径）启动后常驻。
+  - ✅ 录屏保存后放进剪贴板：原来 Mac 上只放了路径文字，改成 file URL，访达 / 聊天软件里粘贴得到文件。
+  - 待用户点验（需要截图交互）：标注、贴图、复制、保存、应用内识别、翻译、悬浮球。
 - [x] **MAC-1.5** Mac 键盘习惯：默认截图快捷键改成 Mac 上好按的组合（Windows 默认 `Shift+F1` 不变，只改 Mac 默认值）；界面里的快捷键提示显示 ⌘ / ⌥ / ⇧；排查所有只认 Ctrl 的按键处理。
-- [ ] **MAC-1.6** 遮罩显示提速：按键 → 冻结帧画好里，窗口显示后页面拿到 1920×1080 BMP（约 8 MB）再画出来还要 60 ~ 150 ms。方向：缩小传输（压缩或共享内存）、提前准备好画布。验收：按键 → 遮罩出现 ≤ 150 ms。
-  - 已测：本机 5K 屏一帧 59 MB，像素搬运合计 14 ~ 28 ms；「窗口显示 → 遮罩出现」55 ~ 155 ms 是大头，要屏幕亮着时测（测速补丁 `.git/mac16-bench.patch`）。
+- [x] **MAC-1.6** 遮罩显示提速：按键 → 冻结帧画好里，窗口显示后页面拿到 1920×1080 BMP（约 8 MB）再画出来还要 60 ~ 150 ms。方向：缩小传输（压缩或共享内存）、提前准备好画布。验收：按键 → 遮罩出现 ≤ 150 ms。
+  - 已测：本机 5K 屏一帧 59 MB，像素搬运合计 14 ~ 28 ms。
+  - ✅ 2026-11-30 屏幕亮着时端到端实测（`.git/mac16-bench.patch`，8 次）：按键 → 遮罩出现 87 ~ 99 ms（首次冷启动 160 ms），已达标，不再改代码。其中抓屏 39 ~ 46 ms、页面解码 7 ~ 8 ms、等两帧上屏约 17 ms。之前测到的 55 ~ 155 ms 推断是锁屏前后显示器状态不稳时的数字（依据：那次测完不久屏幕就锁了，这次同样代码稳定在 50 ms 左右）。
 - [ ] **MAC-1.7** 高分屏和多显示器：Retina（缩放 2）、外接 1 倍屏混用时截图位置、清晰度、遮罩覆盖都正确。需要用户有对应显示器环境。
 
 ### 二期：和 Windows 功能对齐（交互类）
@@ -73,7 +76,8 @@
 - [ ] **MAC-3.1** 录屏：SCStream 取视频帧和系统声音，AVAssetWriter 写 H.264 + AAC 的 MP4；GIF 沿用现有编码。
   - ✅ 第一步：`Mp4Writer`（AVAssetWriter，H.264 + AAC），离线测试用 ffprobe / ffmpeg 核对通过。
   - ✅ 第二步：SCStream 持续取帧（带指针）；应用内自测开流 130 ms、取帧不再花时间。
-  - 第三步：SCStream 音频做 `Loopback`（系统声音）——代码完成，待屏幕亮着时跑全流程自测（`.git/mac31-rec-bench.patch`）并在截图界面完整录一段。
+  - ✅ 第三步：SCStream 音频做 `Loopback`（系统声音）。2026-11-30 应用内全流程自测：3 秒 640×360，81 帧 h264 + AAC 48 kHz 双声道 3.18 s，录到低音量播放的提示音（峰值 0.0148，max_volume -36.5 dB）。
+  - 待用户：在截图界面里完整录一段（含停止、保存、粘贴文件）。
 - [ ] **MAC-3.2** 发布：`scripts/release.mjs` 加 Mac 分支（dmg、`latest.json` 的 `darwin-aarch64`），更新器在 Mac 上能装新版。**需要用户决定**：是否购买 Apple Developer 账号做 Developer ID 签名和公证——不做的话，别人下载后要右键打开或在「隐私与安全性」里放行，且每台机器都要重新授权屏幕录制。
   - ✅ 脚本：`pnpm release` / `pnpm publish-release` 支持 Mac（dmg、darwin-aarch64 更新包、两平台 latest.json 合并）。
   - 待用户：① 生成更新签名密钥对（私钥放 `~/.tauri/snapmind-updater.key`，公钥填 `plugins.updater.pubkey`）——目前 Windows 的自动更新也因此没上线；② 是否购买 Apple Developer 账号做 Developer ID 签名 + 公证。
