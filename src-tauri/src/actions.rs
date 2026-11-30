@@ -1,7 +1,7 @@
 //! 全局动作。托盘菜单和全局快捷键都走这里。
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 /// 截图并进入编辑态。
 pub fn capture<R: Runtime>(app: &AppHandle<R>) {
@@ -44,6 +44,7 @@ pub fn translate_selection<R: Runtime>(app: &AppHandle<R>) {
             snapmind_platform::selection::Method::Copy => "copy",
         };
         crate::log_info!("划词：{method} 取到 {} 字（{:.0} ms）", text.chars().count(), t0.elapsed().as_secs_f64() * 1e3);
+        crate::translate::warm_keys(&app.state::<crate::state::AppState>().config.get());
         let sel = SelectionText { text, method, cursor };
         let _ = app.emit(SELECTION_EVENT, sel.clone());
         crate::selcard::show(&app, sel);

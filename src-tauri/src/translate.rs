@@ -133,6 +133,12 @@ fn key_of(account: &str) -> Option<String> {
     secrets::get(account).ok().flatten()
 }
 
+/// 先把翻译链要用的 Key 从凭据库读进缓存。划词时在弹出卡片之前调用：macOS 上读钥匙串
+/// 可能弹「允许访问」对话框，它会抢走焦点——卡片已经出来的话会因失去焦点被收起、翻译被取消。
+pub fn warm_keys(cfg: &Config) {
+    let _ = resolve(&cfg.chains.translate, &cfg.providers, &cfg.mt, key_of);
+}
+
 fn secs(t: Instant) -> String {
     format!("{:.1} s", t.elapsed().as_secs_f64())
 }

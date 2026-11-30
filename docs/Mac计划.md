@@ -28,10 +28,10 @@
 | 遮罩 / 贴图窗口 | Win32 扩展样式 | AppKit：`collectionBehavior`、`NSScreenSaverWindowLevel`、`orderFrontRegardless`、`sharingType` | ✅ |
 | 坐标 | 物理像素 | tao 约定：显示器位置 = 点 × 该显示器缩放；放窗口用 Logical 坐标 | ✅（混合缩放未测） |
 | 剪贴板 文字 / HTML / 图片 / 文件 | Win32 多格式 | arboard（文字、HTML、图片）；录屏文件用 NSPasteboard 放 file URL | ✅（截图复制按系统惯例只放图片） |
-| 密钥 | Credential Manager | Keychain（keyring 自带） | ✅ |
+| 密钥 | Credential Manager | Keychain（keyring 自带），读到后内存缓存 | ✅（自签名时每次更新每个 Key 问一次，见 MAC-2.2） |
 | 系统界面语言 | `GetUserPreferredUILanguages` | `NSLocale.preferredLanguages`（地区：`NSLocale.currentLocale.regionCode`） | ✅ |
-| 窗口吸附 | EnumWindows + UI Automation | `CGWindowListCopyWindowInfo` + AXUIElement（辅助功能权限） | ✅ 代码完成，待真机验收 |
-| 划词 | UI Automation + 模拟 Ctrl+C | AX `kAXSelectedTextAttribute` + 模拟 ⌘C（CGEvent） | ✅ 代码完成，待真机验收 |
+| 窗口吸附 | EnumWindows + UI Automation | `CGWindowListCopyWindowInfo` + AXUIElement（辅助功能权限） | ✅ 真机验收 |
+| 划词 | UI Automation + 模拟 Ctrl+C | AX `kAXSelectedTextAttribute` + 模拟 ⌘C（CGEvent） | ✅ 真机验收 |
 | 鼠标微移 / 位置 / 滚轮 | SendInput | CGEvent / `CGWarpMouseCursorPosition` | ✅ 代码完成，待真机验收 |
 | 长截图自动滚动 | 发滚轮消息 | CGEvent 滚轮直接投给目标进程（辅助功能权限） | ✅ 代码完成，待真机验收 |
 | 录屏 | 逐帧截 + Media Foundation + WASAPI | SCStream（视频 + 系统声音）+ AVAssetWriter | ✅ 应用内全流程自测通过；截图界面里完整录一段待用户点验 |
@@ -63,11 +63,14 @@
 
 ### 二期：和 Windows 功能对齐（交互类）
 
-- [ ] **MAC-2.1** 窗口吸附：`CGWindowListCopyWindowInfo` 拍顶层窗口快照（排除本进程），AXUIElement 往里找控件做吸附链。权限页加「辅助功能」一行（`AXIsProcessTrustedWithOptions`）。验收：截图时悬停自动框出窗口和按钮，滚轮切层级。
+- [x] **MAC-2.1** 窗口吸附：`CGWindowListCopyWindowInfo` 拍顶层窗口快照（排除本进程），AXUIElement 往里找控件做吸附链。权限页加「辅助功能」一行（`AXIsProcessTrustedWithOptions`）。验收：截图时悬停自动框出窗口和按钮，滚轮切层级。
   - ✅ 第一步：顶层窗口快照（CGWindowListCopyWindowInfo，无需权限），悬停框出整个窗口。
-  - ✅ 第二步：AX 控件吸附链 + 权限页「辅助功能」一行；终端里真机测过。待用户给 SnapMind 授权后在 Safari / Chrome / 访达 里悬停验收。
-- [ ] **MAC-2.2** 划词：先用 AX 取选中文字，取不到再模拟 ⌘C（存剪贴板 → 发 ⌘C → 等 `changeCount` 变 → 读 → 还原）。验收：Safari、Chrome、备忘录、VS Code 里划词翻译可用。
-  - ✅ 代码完成：AX `AXSelectedText` → 模拟 ⌘C；剪贴板 NSPasteboard 快照 / 还原真机测过。待用户给 SnapMind 辅助功能授权后在 Safari、Chrome、备忘录、VS Code 里验收。
+  - ✅ 第二步：AX 控件吸附链 + 权限页「辅助功能」一行。
+  - ✅ 2026-11-30 用户授权后应用内验收（截图状态下逐点查吸附链，每次 2 ~ 14 ms）：访达 5 ~ 8 层（到文件行 641×20）；VS Code 8 ~ 11 层（到标签页 96×23）；Safari 到网页里的一行文字（260×18）；Chrome 3 层（空白页）。VS Code 这类 Electron 程序第一次接触时只能框出窗口（无障碍树要现建），之后正常。
+- [x] **MAC-2.2** 划词：先用 AX 取选中文字，取不到再模拟 ⌘C（存剪贴板 → 发 ⌘C → 等 `changeCount` 变 → 读 → 还原）。验收：Safari、Chrome、备忘录、VS Code 里划词翻译可用。
+  - ✅ 代码完成：AX `AXSelectedText` → 模拟 ⌘C；剪贴板 NSPasteboard 快照 / 还原真机测过。
+  - ✅ 2026-11-30 验收：文本编辑、Safari 地址栏走 AX（1 ~ 4 ms）；Safari 网页、Chrome、VS Code 走模拟 ⌘C（74 ~ 86 ms），取词正确、译文写进历史。备忘录没测（要读用户自己的笔记）。
+  - ✅ 修复「按 ⌃⌥D 弹钥匙串、放行后没有译文」：钥匙串对话框抢走焦点，划词卡片失去焦点被收起、翻译被取消。改成 Key 读到后在内存缓存，划词时先读 Key 再弹卡片。
 - [ ] **MAC-2.3** 鼠标与滚轮：`cursor.rs` 的 nudge / position / 左键状态 / 发滚轮用 CGEvent 实现；长截图自动滚动可用。
   - ✅ 代码完成并真机测过指针移动和滚轮投递；待用户在时用长截图核对滚动量与横向方向，并在系统设置里给 SnapMind 辅助功能授权。
 
