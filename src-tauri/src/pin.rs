@@ -133,7 +133,7 @@ pub fn create_zoomed<R: Runtime>(app: &AppHandle<R>, image: RgbaImage, at: (i32,
                 (w as f64 * zoom).round().max(1.0) as u32 + 2 * margin,
                 (h as f64 * zoom).round().max(1.0) as u32 + 2 * margin,
             );
-            let _ = win.set_size(size);
+            crate::wm::resize(&win, size);
         }
     }
     Ok(id)
@@ -184,8 +184,7 @@ fn create_with<R: Runtime>(
         .visible(false)
         .additional_browser_args(crate::overlay::BROWSER_ARGS)
         .build()?;
-    let _ = win.set_position(PhysicalPosition::new(at.0 - margin, at.1 - margin));
-    let _ = win.set_size(PhysicalSize::new(w + 2 * margin as u32, h + 2 * margin as u32));
+    crate::wm::set_frame(&win, PhysicalPosition::new(at.0 - margin, at.1 - margin), PhysicalSize::new(w + 2 * margin as u32, h + 2 * margin as u32));
     if let Some(h) = crate::wm::native_handle(&win) {
         snapmind_platform::window::disable_transitions(h);
     }
@@ -209,7 +208,10 @@ fn is_text<R: Runtime>(app: &AppHandle<R>, id: u32) -> bool {
 /// 记下贴图的描述和当前窗口位置（新建、拖动、缩放后调用；文件很小，直接写）。
 pub fn remember<R: Runtime>(app: &AppHandle<R>, id: u32) {
     let Some(win) = app.get_webview_window(&label(id)) else { return };
+    // 窗口属性要主线程回答，必须在拿贴图锁之前问完：主线程处理贴图移动时也会进这里拿锁，
+    // 拿着锁等主线程就互相卡死（macOS 上恢复多张贴图时实际发生过）
     let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else { return };
+    let scale = win.scale_factor().unwrap_or(1.0);
     let meta = {
         let state = app.state::<PinState>();
         let pins = state.pins.lock().expect("贴图锁");
@@ -219,7 +221,7 @@ pub fn remember<R: Runtime>(app: &AppHandle<R>, id: u32) {
             text: p.text.clone(),
             created_at: p.created_at,
             rect: (pos.x, pos.y, size.width, size.height),
-            scale: win.scale_factor().unwrap_or(1.0),
+            scale,
         }
     };
     if let Some(s) = session(app) {
@@ -243,6 +245,25 @@ fn save_image_later<R: Runtime>(app: &AppHandle<R>, id: u32) {
     });
 }
 
+/// 恢复的贴图完全落在所有显示器之外（显示器拔掉了，或旧版本在 macOS 上记错了位置）时，
+/// 挪到主显示器左上角附近，免得够不着。
+fn reachable<R: Runtime>(app: &AppHandle<R>, at: (i32, i32), size: (u32, u32)) -> (i32, i32) {
+    const VISIBLE: i32 = 40;
+    let mons = app.available_monitors().unwrap_or_default();
+    let seen = mons.iter().any(|m| {
+        let (p, s) = (m.position(), m.size());
+        at.0 + size.0 as i32 > p.x + VISIBLE
+            && at.0 < p.x + s.width as i32 - VISIBLE
+            && at.1 + size.1 as i32 > p.y + VISIBLE
+            && at.1 < p.y + s.height as i32 - VISIBLE
+    });
+    if seen {
+        return at;
+    }
+    let primary = app.primary_monitor().ok().flatten().or_else(|| mons.into_iter().next());
+    primary.map_or(at, |m| (m.position().x + 80, m.position().y + 80))
+}
+
 /// 上次没正常退出时留下的贴图：按原来的位置和大小贴回来。启动时在后台线程调用。
 pub fn restore<R: Runtime>(app: &AppHandle<R>) {
     let Some(s) = session(app) else { return };
@@ -254,7 +275,7 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) {
     for l in left {
         let m = l.meta;
         let margin = (MARGIN_CSS * m.scale).round() as i32;
-        let at = (m.rect.0 + margin, m.rect.1 + margin);
+        let at = reachable(app, (m.rect.0 + margin, m.rect.1 + margin), (m.rect.2, m.rect.3));
         let made = match (l.image, m.text) {
             (None, Some(text)) => create_text(app, text, at, m.scale),
             (Some(img), text) => create_with(app, img, text, m.source, at, m.scale),
@@ -267,7 +288,7 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) {
                 }
                 // 缩放过的贴图恢复原来的大小（文字卡片排好版后会按卡片大小再定）
                 if let Some(win) = app.get_webview_window(&label(id)) {
-                    let _ = win.set_size(PhysicalSize::new(m.rect.2, m.rect.3));
+                    crate::wm::resize(&win, PhysicalSize::new(m.rect.2, m.rect.3));
                 }
                 remember(app, id);
             }
@@ -303,7 +324,7 @@ pub fn set_image<R: Runtime>(app: &AppHandle<R>, id: u32, image: RgbaImage) {
     if let Some(win) = app.get_webview_window(&label(id)) {
         let scale = win.scale_factor().unwrap_or(1.0);
         let margin = (MARGIN_CSS * scale).round() as u32;
-        let _ = win.set_size(PhysicalSize::new(w + 2 * margin, h + 2 * margin));
+        crate::wm::resize(&win, PhysicalSize::new(w + 2 * margin, h + 2 * margin));
     }
 }
 
@@ -395,8 +416,7 @@ pub fn zoom<R: Runtime>(
     }
     let anchor = (anchor_css.0 * scale, anchor_css.1 * scale);
     let (p, s) = zoom_geometry((pos.x, pos.y), margin, (image.width, image.height), old, target, anchor);
-    let _ = w.set_position(PhysicalPosition::new(p.0, p.1));
-    let _ = w.set_size(PhysicalSize::new(s.0, s.1));
+    crate::wm::set_frame(&w, PhysicalPosition::new(p.0, p.1), PhysicalSize::new(s.0, s.1));
     Some(target)
 }
 

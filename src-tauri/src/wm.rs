@@ -65,6 +65,23 @@ fn build_settings<R: Runtime>(app: &AppHandle<R>, page: Option<&str>) -> tauri::
     Ok(())
 }
 
+/// 同时设窗口的位置（左上角）和大小。macOS 改大小时窗口的**左下角**不动、顶边会跟着移动，
+/// 所以先改大小、再放位置，两个平台结果一样。
+pub fn set_frame<R: Runtime>(w: &tauri::WebviewWindow<R>, pos: tauri::PhysicalPosition<i32>, size: tauri::PhysicalSize<u32>) {
+    let _ = w.set_size(size);
+    let _ = w.set_position(pos);
+}
+
+/// 改大小、左上角不动（理由见 [`set_frame`]）。
+pub fn resize<R: Runtime>(w: &tauri::WebviewWindow<R>, size: tauri::PhysicalSize<u32>) {
+    match w.outer_position() {
+        Ok(pos) => set_frame(w, pos, size),
+        Err(_) => {
+            let _ = w.set_size(size);
+        }
+    }
+}
+
 /// 窗口的原生句柄，交给平台层做系统级调整：Windows 上是 HWND，macOS 上是 NSWindow 指针。
 pub fn native_handle<R: Runtime>(w: &tauri::WebviewWindow<R>) -> Option<isize> {
     #[cfg(windows)]

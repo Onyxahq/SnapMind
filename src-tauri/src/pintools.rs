@@ -179,9 +179,9 @@ fn update<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(HIDE_DELAY);
-        let state = app.state::<ToolsState>();
-        let s = state.inner.lock().expect("工具条锁");
-        if s.gen == gen {
+        // 先放锁再隐藏：隐藏要主线程处理，主线程在贴图移动时也要拿这把锁
+        let unchanged = app.state::<ToolsState>().inner.lock().expect("工具条锁").gen == gen;
+        if unchanged {
             let _ = w.hide();
         }
     });

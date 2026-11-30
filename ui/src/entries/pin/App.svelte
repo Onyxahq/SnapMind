@@ -9,7 +9,7 @@
   // 期间拖动是绘制、双击不关闭；完成 / 空格 / Esc 退出，标注保留，复制和保存时一起导出。
   // M4.5：贴出后后台自动识别，铺一层透明文字：在文字上拖动是选字（Ctrl+C 复制选中的文字），
   // 在空白处拖动才是移动贴图；在文字上双击是选词，不关闭贴图。
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { convertFileSrc } from '@tauri-apps/api/core';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import {
@@ -341,7 +341,9 @@
       }
       // 带上时间戳：文字卡片换过图，避免拿到缓存的占位图
       src = inTauri() ? `${convertFileSrc(`pin/${pinId}`, 'snapframe')}?t=${Date.now()}` : await devPinSrc();
-      await new Promise((r) => requestAnimationFrame(r));
+      // 窗口这时还隐藏着：macOS 的 WebKit 对隐藏窗口不出帧，等 requestAnimationFrame 会一直等下去，
+      // 所以只等 src 写进 <img>
+      await tick();
       try {
         await img!.decode();
       } catch (e) {

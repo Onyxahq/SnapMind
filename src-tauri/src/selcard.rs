@@ -138,13 +138,12 @@ fn apply<R: Runtime>(app: &AppHandle<R>, label: &str, height_css: f64) {
             .ok()
             .flatten()
             .map(|m| (m.position().x, m.position().y, m.size().width as i32, m.size().height as i32));
-        let _ = win.set_size(PhysicalSize::new(size.0 as u32, size.1 as u32));
-        if let Some(mon) = monitor {
-            let (x, y) = keep_in((pos.x, pos.y), size.1, mon, (GAP_CSS * scale / 2.0).round() as i32);
-            if (x, y) != (pos.x, pos.y) {
-                let _ = win.set_position(PhysicalPosition::new(x, y));
-            }
-        }
+        let (x, y) = match monitor {
+            Some(mon) => keep_in((pos.x, pos.y), size.1, mon, (GAP_CSS * scale / 2.0).round() as i32),
+            None => (pos.x, pos.y),
+        };
+        // 位置总要再设一次：macOS 改大小时左下角不动，顶边会移动（见 wm::set_frame）
+        crate::wm::set_frame(&win, PhysicalPosition::new(x, y), PhysicalSize::new(size.0 as u32, size.1 as u32));
         return;
     }
     let Some(a) = anchor else { return };
