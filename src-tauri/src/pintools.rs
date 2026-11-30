@@ -188,8 +188,18 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>, open: bool) {
 
 /// 页面报告内容尺寸（CSS 像素，含菜单展开时的高度）。
 pub fn layout<R: Runtime>(app: &AppHandle<R>, width: f64, height: f64) {
-    app.state::<ToolsState>().inner.lock().expect("工具条锁").size = (width, height);
-    place(app);
+    let first = {
+        let state = app.state::<ToolsState>();
+        let mut s = state.inner.lock().expect("工具条锁");
+        let first = s.size.0 <= 0.0;
+        s.size = (width, height);
+        first
+    };
+    if first {
+        update(app); // 尺寸未知时没显示，现在补上
+    } else {
+        place(app);
+    }
 }
 
 /// 贴图的不透明度变了（滚轮），同步给工具条里的滑块。
@@ -225,16 +235,19 @@ pub fn follow<R: Runtime>(app: &AppHandle<R>, id: u32) {
 }
 
 fn update<R: Runtime>(app: &AppHandle<R>) {
-    let (active, gen) = {
+    let (active, gen, sized) = {
         let state = app.state::<ToolsState>();
         let mut s = state.inner.lock().expect("工具条锁");
         s.gen += 1;
-        (s.pin.is_some() && (s.pin_hover || s.tools_hover || s.menu || s.keep), s.gen)
+        (s.pin.is_some() && (s.pin_hover || s.tools_hover || s.menu || s.keep), s.gen, s.size.0 > 0.0)
     };
     let Some(w) = app.get_webview_window(LABEL) else { return };
     if active {
-        place(app);
-        let _ = w.show();
+        // 页面还没报告尺寸（刚启动）时先不显示，否则是个 1 像素宽的小条；报告后 layout 会再走一次
+        if sized {
+            place(app);
+            let _ = w.show();
+        }
         return;
     }
     // 延迟隐藏：期间又有悬停，gen 会变，就不隐藏
