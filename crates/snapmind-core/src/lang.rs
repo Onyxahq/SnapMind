@@ -53,12 +53,20 @@ pub fn family(code: &str) -> String {
 /// 法语、德语等拉丁字母语言分不清，返回 None，宁可照常翻译也不误判。
 pub fn detect(text: &str) -> Option<&'static str> {
     let (mut han, mut kana, mut hangul, mut latin, mut cyr, mut arabic, mut thai) = (0usize, 0, 0, 0, 0, 0, 0);
+    // 拉丁字母连成的词数：一个汉字大致是一个词，和汉字比要按词算，不能按字母算
+    // （「iCloud 同步」按字母是 6 : 2，按词是 1 : 2）
+    let (mut latin_words, mut in_word) = (0usize, false);
     for ch in text.chars() {
+        let is_latin = matches!(ch as u32, 0x0041..=0x005A | 0x0061..=0x007A | 0x00C0..=0x024F);
+        if is_latin && !in_word {
+            latin_words += 1;
+        }
+        in_word = is_latin;
         match ch as u32 {
             0x4E00..=0x9FFF | 0x3400..=0x4DBF => han += 1,
             0x3040..=0x30FF => kana += 1,
             0xAC00..=0xD7AF | 0x1100..=0x11FF => hangul += 1,
-            0x0041..=0x005A | 0x0061..=0x007A | 0x00C0..=0x024F => latin += 1,
+            _ if is_latin => latin += 1,
             0x0400..=0x04FF => cyr += 1,
             0x0600..=0x06FF => arabic += 1,
             0x0E00..=0x0E7F => thai += 1,
@@ -70,13 +78,15 @@ pub fn detect(text: &str) -> Option<&'static str> {
         return None;
     }
     let share = |n: usize| n * 100 / total;
-    if kana > 0 && share(kana + han) >= 50 {
+    // 中日文按「字 : 词」比：夹着产品名、命令的中文仍算中文
+    let cjk_share = |n: usize| n * 100 / (total - latin + latin_words);
+    if kana > 0 && cjk_share(kana + han) >= 50 {
         return Some("ja");
     }
     if share(hangul) >= 40 {
         return Some("ko");
     }
-    if share(han) >= 50 {
+    if cjk_share(han) >= 50 {
         return Some("zh");
     }
     if share(cyr) >= 50 {
@@ -129,6 +139,10 @@ mod tests {
         assert_eq!(detect("La traduction n'est pas seulement un échange de mots."), None);
         assert_eq!(detect("Привет, мир"), Some("ru"));
         assert_eq!(detect("1234 !!"), None);
+        // 夹着英文名词的中文（按字母数汉字不过半）仍是中文
+        assert_eq!(detect("MacStore 里装的 iCloud 同步要在 iPhone 上用 Shadowrocket 导入 json 配置，再在 Chrome 里打开"), Some("zh"));
+        // 夹着几个中文词的英文仍不算中文
+        assert_ne!(detect("We had dinner at 北京饭店 with the team and talked about the roadmap"), Some("zh"));
         assert!(is_same_language("你好，世界", "zh-Hans"));
         assert!(is_same_language("你好，世界", "zh-Hant"));
         assert!(!is_same_language("Hello there, this is a test", "zh-Hans"));

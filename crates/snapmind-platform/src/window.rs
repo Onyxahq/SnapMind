@@ -105,7 +105,7 @@ mod imp {
 #[cfg(target_os = "macos")]
 mod imp {
     use objc2_app_kit::{
-        NSScreenSaverWindowLevel, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowSharingType,
+        NSScreenSaverWindowLevel, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
     };
     use objc2_foundation::MainThreadMarker;
 
@@ -148,8 +148,10 @@ mod imp {
 
     pub fn make_popup(_handle: isize) {}
 
-    pub fn exclude_from_capture(handle: isize, on: bool) -> bool {
-        on_main(handle, move |w| w.setSharingType(if on { NSWindowSharingType::None } else { NSWindowSharingType::ReadOnly }));
+    /// 不改窗口的 `sharingType`：macOS 26 上把透明的遮罩设成 None 后，网页内容在用户眼里也看不见了
+    /// （截图界面整个消失，会话却还在）。改成截屏时在 ScreenCaptureKit 的过滤条件里排除遮罩。
+    pub fn exclude_from_capture(_handle: isize, on: bool) -> bool {
+        crate::capture::exclude_overlay(on);
         true
     }
 

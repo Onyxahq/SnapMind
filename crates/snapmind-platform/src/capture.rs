@@ -25,6 +25,12 @@ pub fn capture_rect(r: Rect) -> Result<Frame, CaptureError> {
     imp::capture_rect(r, false)
 }
 
+/// macOS：透出模式（长截图、录屏）期间，截屏时排除 SnapMind 自己的遮罩窗口（屏幕保护层，第 1000 层）。
+#[cfg(target_os = "macos")]
+pub(crate) fn exclude_overlay(on: bool) {
+    imp::EXCLUDE_OVERLAY.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// 录屏的连续取帧：按帧率不停地拿「这块矩形现在的样子」（带鼠标指针）。
 ///
 /// Windows 每次 `frame` 现抓一帧（GDI 很快）；macOS 开一个 ScreenCaptureKit 的视频流，系统在画面
@@ -231,7 +237,7 @@ mod imp {
     use objc2::{define_class, msg_send, DefinedClass};
     use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
     use objc2_foundation::{NSArray, NSError};
-    use objc2_screen_capture_kit::{SCDisplay, SCStream, SCStreamOutput, SCStreamOutputType};
+    use objc2_screen_capture_kit::{SCDisplay, SCStream, SCStreamOutput, SCStreamOutputType, SCWindow};
     use std::sync::{Arc, Mutex};
     use objc2_screen_capture_kit::{
         SCCaptureResolutionType, SCContentFilter, SCScreenshotManager, SCShareableContent,
@@ -242,6 +248,34 @@ mod imp {
     use std::time::Duration;
 
     const TIMEOUT: Duration = Duration::from_secs(3);
+
+    /// 见 [`super::exclude_overlay`]。
+    pub(super) static EXCLUDE_OVERLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// 遮罩所在的窗口层（`NSScreenSaverWindowLevel`）。
+    const OVERLAY_LAYER: isize = 1000;
+
+    /// 整块显示器的过滤器；透出模式下排除本进程在遮罩层的窗口（贴图等其他窗口照常截进去）。
+    fn display_filter(content: &SCShareableContent, display: &SCDisplay) -> Retained<SCContentFilter> {
+        let excluded: Vec<Retained<SCWindow>> = if EXCLUDE_OVERLAY.load(std::sync::atomic::Ordering::SeqCst) {
+            let pid = std::process::id() as i32;
+            unsafe { content.windows() }
+                .iter()
+                .filter(|w| unsafe {
+                    w.windowLayer() == OVERLAY_LAYER && w.owningApplication().is_some_and(|a| a.processID() == pid)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        unsafe {
+            SCContentFilter::initWithDisplay_excludingWindows(
+                SCContentFilter::alloc(),
+                display,
+                &NSArray::from_retained_slice(&excluded),
+            )
+        }
+    }
 
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
@@ -386,7 +420,7 @@ mod imp {
     }
 
     /// 矩形所在的显示器，以及矩形在那块显示器里的位置（点）。
-    fn display_for(r: Rect) -> Result<(Retained<SCDisplay>, CGRect), CaptureError> {
+    fn display_for(r: Rect) -> Result<(Retained<SCContentFilter>, CGRect), CaptureError> {
         let content = shareable_content()?;
         let displays = unsafe { content.displays() };
         let Some(s) = scale_at(r) else { return Err(CaptureError::Os("找不到录屏区域所在的显示器".into())) };
@@ -401,15 +435,12 @@ mod imp {
             CGPoint::new(px - f.origin.x, py - f.origin.y),
             CGSize::new(r.width as f64 / s, r.height as f64 / s),
         );
-        Ok((display, source))
+        Ok((display_filter(&content, &display), source))
     }
 
     impl Stream {
         pub fn start(r: Rect, fps: u32) -> Result<Self, CaptureError> {
-            let (display, source) = display_for(r)?;
-            let filter = unsafe {
-                SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &NSArray::new())
-            };
+            let (filter, source) = display_for(r)?;
             let config = unsafe { SCStreamConfiguration::new() };
             unsafe {
                 config.setSourceRect(source);
@@ -481,7 +512,8 @@ mod imp {
     pub fn capture_rect(r: Rect, cursor: bool) -> Result<Frame, CaptureError> {
         // macOS 15.2+：直接按屏幕坐标截一块，不用先列出所有显示器和窗口，约 20 ms（旧路径 100~250 ms）。
         // 录屏要画指针，仍走旧路径；系统给的图分辨率不够（比如只给了点而不是像素）也退回旧路径。
-        if !cursor && objc2::available!(macos = 15.2) {
+        // 透出模式要排除遮罩，这个接口没有过滤条件，也走旧路径。
+        if !cursor && !EXCLUDE_OVERLAY.load(std::sync::atomic::Ordering::SeqCst) && objc2::available!(macos = 15.2) {
             if let Some(s) = scale_at(r) {
                 let rect = CGRect::new(
                     CGPoint::new(r.x as f64 / s, r.y as f64 / s),
@@ -608,9 +640,7 @@ mod imp {
             CGPoint::new(px - f.origin.x, py - f.origin.y),
             CGSize::new(r.width as f64 / s, r.height as f64 / s),
         );
-        let filter = unsafe {
-            SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &NSArray::new())
-        };
+        let filter = display_filter(&content, &display);
         let config = unsafe { SCStreamConfiguration::new() };
         unsafe {
             config.setSourceRect(source);

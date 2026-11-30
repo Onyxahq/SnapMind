@@ -25,7 +25,8 @@
 |---|---|---|---|
 | 截屏 | GDI BitBlt | ScreenCaptureKit：15.2+ `captureImageInRect`，14 ~ 15.1 按显示器 + `SCScreenshotManager` | ✅ |
 | 截屏权限 | 不需要 | 屏幕录制（TCC）：`CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess`，设置 → 通用 → 系统权限 | ✅ |
-| 遮罩 / 贴图窗口 | Win32 扩展样式 | AppKit：`collectionBehavior`、`NSScreenSaverWindowLevel`、`orderFrontRegardless`、`sharingType` | ✅ |
+| 遮罩 / 贴图窗口 | Win32 扩展样式 | AppKit：`collectionBehavior`、`NSScreenSaverWindowLevel`、`orderFrontRegardless` | ✅ |
+| 截屏时排除遮罩（长截图、录屏） | `WDA_EXCLUDEFROMCAPTURE` | ScreenCaptureKit 过滤条件排除本进程第 1000 层窗口（不用 `sharingType`，macOS 26 上会让遮罩整个看不见） | ✅ |
 | 坐标 | 物理像素 | tao 约定：显示器位置 = 点 × 该显示器缩放；放窗口用 Logical 坐标 | ✅（混合缩放未测） |
 | 剪贴板 文字 / HTML / 图片 / 文件 | Win32 多格式 | arboard（文字、HTML、图片）；录屏文件用 NSPasteboard 放 file URL | ✅（截图复制按系统惯例只放图片） |
 | 密钥 | Credential Manager | Keychain（keyring 自带），读到后内存缓存 | ✅（自签名时每次更新每个 Key 问一次，见 MAC-2.2） |
@@ -72,7 +73,9 @@
   - ✅ 2026-11-30 验收：文本编辑、Safari 地址栏走 AX（1 ~ 4 ms）；Safari 网页、Chrome、VS Code 走模拟 ⌘C（74 ~ 86 ms），取词正确、译文写进历史。备忘录没测（要读用户自己的笔记）。
   - ✅ 修复「按 ⌃⌥D 弹钥匙串、放行后没有译文」：钥匙串对话框抢走焦点，划词卡片失去焦点被收起、翻译被取消。改成 Key 读到后在内存缓存，划词时先读 Key 再弹卡片。
 - [ ] **MAC-2.3** 鼠标与滚轮：`cursor.rs` 的 nudge / position / 左键状态 / 发滚轮用 CGEvent 实现；长截图自动滚动可用。
-  - ✅ 代码完成并真机测过指针移动和滚轮投递；待用户在时用长截图核对滚动量与横向方向，并在系统设置里给 SnapMind 辅助功能授权。
+  - ✅ 代码完成并真机测过指针移动和滚轮投递。
+  - ✅ 2026-11-30 修复「点长截图后界面整个消失、会话卡住」（见进度决策记录）；自动化走一遍真实流程：Safari 长页面里选 800×500，按 L，滚动两次，回车，剪贴板得到 800×5220 的长图，拼接无错位、没有混进遮罩。
+  - 待用户：工具条上的「自动滚动」和横向长截图的方向没点验。
 
 ### 三期：录屏与发布
 
@@ -80,7 +83,7 @@
   - ✅ 第一步：`Mp4Writer`（AVAssetWriter，H.264 + AAC），离线测试用 ffprobe / ffmpeg 核对通过。
   - ✅ 第二步：SCStream 持续取帧（带指针）；应用内自测开流 130 ms、取帧不再花时间。
   - ✅ 第三步：SCStream 音频做 `Loopback`（系统声音）。2026-11-30 应用内全流程自测：3 秒 640×360，81 帧 h264 + AAC 48 kHz 双声道 3.18 s，录到低音量播放的提示音（峰值 0.0148，max_volume -36.5 dB）。
-  - 待用户：在截图界面里完整录一段（含停止、保存、粘贴文件）。
+  - 待用户：在截图界面里完整录一段（含停止、保存、粘贴文件）。录屏和长截图共用「透出模式」，原来的遮罩消失问题录屏同样会遇到，2026-11-30 一并修了，但录屏界面没实测。
 - [ ] **MAC-3.2** 发布：`scripts/release.mjs` 加 Mac 分支（dmg、`latest.json` 的 `darwin-aarch64`），更新器在 Mac 上能装新版。**需要用户决定**：是否购买 Apple Developer 账号做 Developer ID 签名和公证——不做的话，别人下载后要右键打开或在「隐私与安全性」里放行，且每台机器都要重新授权屏幕录制。
   - ✅ 脚本：`pnpm release` / `pnpm publish-release` 支持 Mac（dmg、darwin-aarch64 更新包、两平台 latest.json 合并）。
   - 待用户：① 生成更新签名密钥对（私钥放 `~/.tauri/snapmind-updater.key`，公钥填 `plugins.updater.pubkey`）——目前 Windows 的自动更新也因此没上线；② 是否购买 Apple Developer 账号做 Developer ID 签名 + 公证。
