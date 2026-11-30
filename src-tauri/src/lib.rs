@@ -104,6 +104,7 @@ pub fn run() {
             tray::create(handle)?;
             overlay::prewarm(handle);
             pintools::prewarm(handle);
+            pintools::watch_hover(handle);
             selcard::prewarm(handle);
             ball::sync(handle, &handle.state::<state::AppState>().config.get().ball);
             std::thread::spawn(export::cleanup_clip_files);
@@ -221,6 +222,8 @@ pub fn run() {
             commands::pin_close,
             commands::pin_through,
             commands::pin_hover,
+            commands::pin_menu,
+            commands::window_drag,
             commands::pin_opacity,
             commands::pin_copy,
             commands::pin_save,

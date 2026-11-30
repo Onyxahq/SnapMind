@@ -22,6 +22,8 @@
     pinInfo,
     pinOpacity,
     pinReady,
+    pinMenu,
+    dragWindow,
     pinSave,
     pinSetImage,
     pinThrough,
@@ -165,7 +167,7 @@
     if (!press || !(e.buttons & 1)) return;
     if (Math.hypot(e.screenX - press.x, e.screenY - press.y) < 3) return;
     press = null;
-    if (inTauri()) getCurrentWindow().startDragging();
+    dragWindow();
   }
 
   function setOpacity(v: number) {
@@ -386,6 +388,11 @@
     if (ann.gesture) ann.up();
   }}
   ondblclick={(e) => !ann.tool && !onText(e) && close()}
+  oncontextmenu={(e) => {
+    // 不要浏览器自带的菜单（macOS 上只有「重新载入」，点了贴图就坏了）；右键 = 工具条的「更多」菜单
+    e.preventDefault();
+    if (!ann.tool) pinMenu();
+  }}
   onwheel={onWheel}
 >
   {#if src}

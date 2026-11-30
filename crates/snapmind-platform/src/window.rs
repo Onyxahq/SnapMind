@@ -16,6 +16,13 @@ pub fn show_no_activate(handle: isize) {
     imp::show_no_activate(handle)
 }
 
+/// 开始用鼠标拖动窗口（在鼠标按着时调用）。返回 false 表示本平台没有特殊实现，调用方用 Tauri 的
+/// startDragging。macOS 上 Tauri 依赖「正在处理的系统事件」，页面通过消息异步发来请求时那个事件
+/// 往往已经过去，程序在后台时拖不动；这里在当前指针处造一个按下事件交给系统原生拖动。
+pub fn drag(handle: isize) -> bool {
+    imp::drag(handle)
+}
+
 /// 去掉标题栏 / 边框相关的窗口样式，改成纯弹出窗口。系统会给带标题栏样式的窗口强加一个最小宽度
 /// （约 136 像素），悬浮球这种小窗口要先去掉这些样式才能做到 56 像素。系统拖动（startDragging）照样可用。
 pub fn make_popup(handle: isize) {
@@ -99,6 +106,10 @@ mod imp {
             let _ = ShowWindow(hwnd(handle), SW_SHOWNOACTIVATE);
         }
     }
+
+    pub fn drag(_handle: isize) -> bool {
+        false
+    }
 }
 
 /// macOS：句柄是 NSWindow 指针。AppKit 只能在主线程上调，不在主线程时转给主线程异步执行。
@@ -148,6 +159,30 @@ mod imp {
 
     pub fn make_popup(_handle: isize) {}
 
+    pub fn drag(handle: isize) -> bool {
+        use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+        on_main(handle, |w| {
+            let at = NSEvent::mouseLocation();
+            let local = w.convertPointFromScreen(at);
+            let time = objc2_foundation::NSProcessInfo::processInfo().systemUptime();
+            let down = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                NSEventType::LeftMouseDown,
+                local,
+                NSEventModifierFlags::empty(),
+                time,
+                w.windowNumber(),
+                None,
+                0,
+                1,
+                1.0,
+            );
+            if let Some(down) = down {
+                w.performWindowDragWithEvent(&down);
+            }
+        });
+        true
+    }
+
     /// 不改窗口的 `sharingType`：macOS 26 上把透明的遮罩设成 None 后，网页内容在用户眼里也看不见了
     /// （截图界面整个消失，会话却还在）。改成截屏时在 ScreenCaptureKit 的过滤条件里排除遮罩。
     pub fn exclude_from_capture(_handle: isize, on: bool) -> bool {
@@ -169,6 +204,9 @@ mod imp {
     pub fn show_no_activate(_handle: isize) {}
     pub fn make_popup(_handle: isize) {}
     pub fn exclude_from_capture(_handle: isize, _on: bool) -> bool {
+        false
+    }
+    pub fn drag(_handle: isize) -> bool {
         false
     }
 }

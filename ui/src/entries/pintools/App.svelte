@@ -66,6 +66,7 @@
         propsOpen = false;
       }
       target = t;
+      if (t.menu) menuOpen = true;
       opacity = Math.round(t.opacity * 100);
     });
     const offAnnot = onAnnotState((s) => {
@@ -82,6 +83,9 @@
     };
   });
 </script>
+
+<!-- 不要浏览器自带的右键菜单（macOS 上只有「重新载入」） -->
+<svelte:window oncontextmenu={(e) => e.preventDefault()} />
 
 <div
   class="wrap"

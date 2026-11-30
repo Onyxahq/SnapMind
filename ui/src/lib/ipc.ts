@@ -487,6 +487,18 @@ export interface PinAnnotState {
   canUndo: boolean;
 }
 
+/** 用鼠标拖动当前窗口（鼠标按着时调用；macOS 在 SnapMind 处于后台时也能拖）。 */
+export async function dragWindow(): Promise<void> {
+  if (!inTauri()) return;
+  return invoke('window_drag');
+}
+
+/** 右键贴图：显示工具条并打开「更多」菜单。 */
+export async function pinMenu(): Promise<void> {
+  if (!inTauri()) return;
+  return invoke('pin_menu');
+}
+
 export async function pinHover(on: boolean, opacity: number): Promise<void> {
   if (!inTauri()) return;
   return invoke('pin_hover', { on, opacity });
@@ -533,6 +545,8 @@ export interface ToolsTarget {
   id: number;
   placement: 'below' | 'above';
   opacity: number;
+  /** 「更多」菜单是否打开（右键贴图时由 Rust 打开） */
+  menu: boolean;
 }
 
 export async function onToolsTarget(cb: (t: ToolsTarget) => void): Promise<() => void> {

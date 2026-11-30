@@ -111,6 +111,7 @@ fn create<R: Runtime>(app: &AppHandle<R>, cfg: &BallConfig) -> tauri::Result<()>
         .resizable(false)
         .focusable(false)
         .visible(false)
+        .accept_first_mouse(true) // macOS：SnapMind 在后台时，第一下点击也直接交给页面（默认只用来激活程序）
         .inner_size(SIZE_CSS, SIZE_CSS)
         .additional_browser_args(crate::overlay::BROWSER_ARGS)
         .build()?;

@@ -51,6 +51,10 @@ pub struct Pin {
     pub source: PinSource,
     /// 贴出后后台自动识别的结果（M4.5）：页面据此铺透明文字层；关闭时识别文字写进历史
     pub ocr: Option<Arc<Vec<Line>>>,
+    /// 窗口外框（物理像素），新建 / 移动 / 缩放时更新；macOS 的悬停检测用它，不用每次问窗口
+    pub rect: (i32, i32, u32, u32),
+    /// 不透明度（页面报告），悬停检测转给工具条
+    pub opacity: f64,
 }
 
 fn now_ms() -> i64 {
@@ -170,6 +174,8 @@ fn create_with<R: Runtime>(
             created_at: now_ms(),
             source,
             ocr: None,
+            rect: (0, 0, 0, 0),
+            opacity: 1.0,
         });
 
     let margin = (MARGIN_CSS * scale).round() as i32;
@@ -182,6 +188,7 @@ fn create_with<R: Runtime>(
         .skip_taskbar(true)
         .resizable(false)
         .visible(false)
+        .accept_first_mouse(true) // macOS：SnapMind 在后台时，第一下点击也直接交给页面（默认只用来激活程序）
         .additional_browser_args(crate::overlay::BROWSER_ARGS)
         .build()?;
     crate::wm::set_frame(&win, PhysicalPosition::new(at.0 - margin, at.1 - margin), PhysicalSize::new(w + 2 * margin as u32, h + 2 * margin as u32));
@@ -214,8 +221,9 @@ pub fn remember<R: Runtime>(app: &AppHandle<R>, id: u32) {
     let scale = win.scale_factor().unwrap_or(1.0);
     let meta = {
         let state = app.state::<PinState>();
-        let pins = state.pins.lock().expect("贴图锁");
-        let Some(p) = pins.get(&id) else { return };
+        let mut pins = state.pins.lock().expect("贴图锁");
+        let Some(p) = pins.get_mut(&id) else { return };
+        p.rect = (pos.x, pos.y, size.width, size.height);
         PinMeta {
             source: p.source,
             text: p.text.clone(),
@@ -243,6 +251,23 @@ fn save_image_later<R: Runtime>(app: &AppHandle<R>, id: u32) {
             s.remove(id);
         }
     });
+}
+
+/// 鼠标（物理像素）下面的贴图：不算穿透的；重叠时取后贴的。返回 (id, 不透明度)。
+pub fn under(app: &AppHandle<impl Runtime>, (x, y): (i32, i32)) -> Option<(u32, f64)> {
+    let state = app.state::<PinState>();
+    let pins = state.pins.lock().expect("贴图锁");
+    pins.iter()
+        .filter(|(_, p)| !p.through && crate::pintools::inside(p.rect, x, y))
+        .max_by_key(|(id, _)| **id)
+        .map(|(id, p)| (*id, p.opacity))
+}
+
+/// 页面报告不透明度变化。
+pub fn set_opacity<R: Runtime>(app: &AppHandle<R>, id: u32, opacity: f64) {
+    if let Some(p) = app.state::<PinState>().pins.lock().expect("贴图锁").get_mut(&id) {
+        p.opacity = opacity;
+    }
 }
 
 /// 恢复的贴图完全落在所有显示器之外（显示器拔掉了，或旧版本在 macOS 上记错了位置）时，

@@ -2,16 +2,14 @@
   import { t } from '$lib/i18n.svelte';
   // 悬浮球（需求第 11 节、M10.5）：单击截图，右键菜单，按住拖动（交给系统窗口拖动，完全跟手），
   // 松手后由 Rust 贴到最近的边、一半藏起来；指针移上来滑出，移开 300 ms 后缩回。
-  import { ballClick, ballMenu, ballPeek, inTauri } from '$lib/ipc';
+  import { ballClick, ballMenu, ballPeek, dragWindow } from '$lib/ipc';
 
   let press: { x: number; y: number } | null = null;
   let pressed = $state(false);
   let leaveTimer: ReturnType<typeof setTimeout> | undefined;
 
-  async function startDrag() {
-    if (!inTauri()) return;
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    getCurrentWindow().startDragging();
+  function startDrag() {
+    dragWindow();
   }
 
   function down(e: PointerEvent) {

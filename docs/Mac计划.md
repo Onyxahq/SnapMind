@@ -54,6 +54,7 @@
 - [ ] **MAC-1.4** 逐项真机点验已有功能：标注、贴图、复制图片 / 文字 / 表格 HTML、保存、本地 OCR（ONNX Runtime 在 Mac 上实际识别一次）、翻译、开机自启、悬浮球。发现问题当场修。
   - ✅ 本地 OCR：ort 默认在 macOS 挂 CoreML 导致乱码，改为只用 CPU；评测和 Windows 一致，平均 78 ms。
   - ✅ 贴图（2026-11-30 修复：原来在 Mac 上完全看不见）：① 页面等 `requestAnimationFrame` 才回报「画好」，macOS 的 WebKit 对隐藏窗口不出帧，窗口永远不显示——改成等 Svelte `tick`；② 先设位置后改大小，macOS 改大小时左下角不动、顶边移动，贴图下移或甩到屏幕上方——新增 `wm::set_frame` / `wm::resize`，先改大小再放位置；③ 恢复多张贴图时偶发死锁（见进度决策记录）。自动化验证：连贴 5 张位置全对；强制退出 → 重启恢复 10 张，8 轮全部显示、无卡死。
+  - ✅ 贴图交互（2026-11-30）：SnapMind 是托盘程序、几乎总在后台，而 macOS 不给后台程序的网页窗口发「鼠标进入」，第一下点击也只用来激活程序——工具条出不来、拖不动、右键只有浏览器自带的「重新载入」。改：贴图 / 工具条 / 悬浮球 / 划词卡片开 `accept_first_mouse`；Rust 每 50 ms 比对指针和贴图 / 工具条外框做悬停；拖动改走平台层 `window::drag`（主线程造按下事件交给 `performWindowDragWithEvent`）；右键贴图 = 打开工具条「更多」菜单。自动化验证（前台是 VS Code）：悬停出工具条、移开隐藏，右键打开菜单，空白处拖动贴图移动 95, 47 且工具条跟随。
   - ✅ 开机自启：`~/Library/LaunchAgents/SnapMind.plist` 指向 `/Applications/SnapMind.app/Contents/MacOS/snapmind --autostart`；`launchctl kickstart gui/501/SnapMind`（和登录时同一路径）启动后常驻。
   - ✅ 录屏保存后放进剪贴板：原来 Mac 上只放了路径文字，改成 file URL，访达 / 聊天软件里粘贴得到文件。
   - 待用户点验（需要截图交互）：标注、贴图、复制、保存、应用内识别、翻译、悬浮球。

@@ -204,7 +204,25 @@ pub fn pin_hover(app: AppHandle, window: tauri::WebviewWindow, on: bool, opacity
 #[tauri::command]
 pub fn pin_opacity(app: AppHandle, window: tauri::WebviewWindow, opacity: f64) {
     if let Some(id) = crate::pin::id_of(window.label()) {
+        crate::pin::set_opacity(&app, id, opacity);
         crate::pintools::opacity_changed(&app, id, opacity);
+    }
+}
+
+/// 用鼠标拖动当前窗口（贴图、悬浮球）。macOS 走平台层的原生拖动，见 `window::drag`。
+#[tauri::command]
+pub fn window_drag(window: tauri::WebviewWindow) {
+    let native = crate::wm::native_handle(&window).is_some_and(snapmind_platform::window::drag);
+    if !native {
+        let _ = window.start_dragging();
+    }
+}
+
+/// 右键贴图：显示工具条并打开「更多」菜单。
+#[tauri::command]
+pub fn pin_menu(app: AppHandle, window: tauri::WebviewWindow) {
+    if let Some(id) = crate::pin::id_of(window.label()) {
+        crate::pintools::context_menu(&app, id);
     }
 }
 

@@ -41,6 +41,8 @@ struct Inner {
     size: (f64, f64),
     /// 贴图的不透明度和穿透状态，转给工具条显示
     opacity: f64,
+    /// 工具条窗口外框（物理像素），macOS 的悬停检测用
+    rect: (i32, i32, u32, u32),
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -50,6 +52,8 @@ struct Target {
     /// below：工具条在贴图下方（连接区在上）；above：放不下时在上方（连接区在下，菜单朝上开）
     placement: &'static str,
     opacity: f64,
+    /// 「更多」菜单是否打开（右键贴图时由这里打开）
+    menu: bool,
 }
 
 /// 启动时预先建好（隐藏）。
@@ -64,6 +68,7 @@ pub fn prewarm<R: Runtime>(app: &AppHandle<R>) {
         .resizable(false)
         .focusable(false)
         .visible(false)
+        .accept_first_mouse(true) // macOS：SnapMind 在后台时，第一下点击也直接交给页面（默认只用来激活程序）
         .inner_size(300.0, 60.0)
         .additional_browser_args(crate::overlay::BROWSER_ARGS)
         .build();
@@ -116,6 +121,63 @@ pub fn keep<R: Runtime>(app: &AppHandle<R>, id: u32, on: bool) {
         }
     }
     update(app);
+}
+
+/// 右键贴图：工具条跟随这张贴图并打开「更多」菜单。
+pub fn context_menu<R: Runtime>(app: &AppHandle<R>, id: u32) {
+    {
+        let state = app.state::<ToolsState>();
+        let mut s = state.inner.lock().expect("工具条锁");
+        s.pin = Some(id);
+        s.pin_hover = true;
+        s.menu = true;
+    }
+    update(app);
+}
+
+/// 点 (x, y) 在不在矩形 (x, y, 宽, 高) 里。
+pub fn inside(r: (i32, i32, u32, u32), x: i32, y: i32) -> bool {
+    r.2 > 0 && x >= r.0 && y >= r.1 && x < r.0 + r.2 as i32 && y < r.1 + r.3 as i32
+}
+
+/// macOS：后台程序的网页窗口收不到「鼠标进入 / 离开」，SnapMind 几乎总在后台，贴图的工具条
+/// 就出不来。这里每 50 ms 读一次指针位置，和记下的贴图 / 工具条外框比对，变化时照常走
+/// pin_hover / tools_hover（页面在前台时也会报，状态相同，重复无害）。没有贴图时只读一个锁。
+pub fn watch_hover<R: Runtime>(app: &AppHandle<R>) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("pin-hover".into())
+        .spawn(move || {
+            let (mut pin_now, mut tools_now): (Option<u32>, bool) = (None, false);
+            loop {
+                std::thread::sleep(Duration::from_millis(50));
+                let Some(p) = snapmind_platform::cursor::position() else { continue };
+                let hit = pin::under(&app, p);
+                if hit.map(|h| h.0) != pin_now {
+                    if let Some(old) = pin_now {
+                        pin_hover(&app, old, false, 1.0);
+                    }
+                    if let Some((id, opacity)) = hit {
+                        pin_hover(&app, id, true, opacity);
+                    }
+                    pin_now = hit.map(|h| h.0);
+                }
+                let (rect, shown) = {
+                    let state = app.state::<ToolsState>();
+                    let s = state.inner.lock().expect("工具条锁");
+                    (s.rect, s.pin.is_some())
+                };
+                let over = shown && inside(rect, p.0, p.1);
+                if over != tools_now {
+                    tools_hover(&app, over);
+                    tools_now = over;
+                }
+            }
+        })
+        .expect("启动贴图悬停检测线程");
 }
 
 /// 「更多」菜单打开 / 关闭；菜单打开时工具条不隐藏。
@@ -180,7 +242,14 @@ fn update<R: Runtime>(app: &AppHandle<R>) {
     std::thread::spawn(move || {
         std::thread::sleep(HIDE_DELAY);
         // 先放锁再隐藏：隐藏要主线程处理，主线程在贴图移动时也要拿这把锁
-        let unchanged = app.state::<ToolsState>().inner.lock().expect("工具条锁").gen == gen;
+        let unchanged = {
+            let state = app.state::<ToolsState>();
+            let mut s = state.inner.lock().expect("工具条锁");
+            if s.gen == gen {
+                s.rect = (0, 0, 0, 0); // 藏起来了，悬停检测不再把那块地方当工具条
+            }
+            s.gen == gen
+        };
         if unchanged {
             let _ = w.hide();
         }
@@ -207,11 +276,11 @@ pub fn placement(
 }
 
 fn place<R: Runtime>(app: &AppHandle<R>) {
-    let (id, size, opacity) = {
+    let (id, size, opacity, menu) = {
         let state = app.state::<ToolsState>();
         let s = state.inner.lock().expect("工具条锁");
         let Some(id) = s.pin else { return };
-        (id, s.size, s.opacity)
+        (id, s.size, s.opacity, s.menu)
     };
     let (Some(tools), Some(pw)) = (app.get_webview_window(LABEL), app.get_webview_window(&pin::label(id))) else {
         return;
@@ -234,7 +303,8 @@ fn place<R: Runtime>(app: &AppHandle<R>) {
     let ((x, y), below) = placement(image, bar, screen);
     let _ = tools.set_size(PhysicalSize::new(bar.0, bar.1));
     let _ = tools.set_position(PhysicalPosition::new(x, y));
-    let _ = app.emit_to(LABEL, "tools:target", Target { id, placement: if below { "below" } else { "above" }, opacity });
+    app.state::<ToolsState>().inner.lock().expect("工具条锁").rect = (x, y, bar.0, bar.1);
+    let _ = app.emit_to(LABEL, "tools:target", Target { id, placement: if below { "below" } else { "above" }, opacity, menu });
 }
 
 #[cfg(test)]
