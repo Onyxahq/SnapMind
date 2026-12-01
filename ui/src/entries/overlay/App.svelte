@@ -1337,7 +1337,8 @@
   });
 </script>
 
-<svelte:window onkeydown={onKey} />
+<!-- 兜底：没有截图时 .stage 不可见、收不到右键，别让 WebView 弹出原生的「重新载入」菜单 -->
+<svelte:window onkeydown={onKey} oncontextmenu={(e) => e.preventDefault()} />
 
 <div
   class="stage"

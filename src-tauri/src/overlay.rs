@@ -166,7 +166,7 @@ fn build_window<R: Runtime>(app: &AppHandle<R>, i: usize) -> tauri::Result<Webvi
         .focused(false)
         .additional_browser_args(BROWSER_ARGS)
         .build()?;
-    let _ = w.set_position(PARK);
+    park(&w);
     if let Some(h) = crate::wm::native_handle(&w) {
         snapmind_platform::window::disable_transitions(h);
         snapmind_platform::window::make_tool_window(h);
@@ -176,15 +176,32 @@ fn build_window<R: Runtime>(app: &AppHandle<R>, i: usize) -> tauri::Result<Webvi
     Ok(w)
 }
 
-/// 让窗口正好盖住显示器。先移位置再改尺寸：跨 DPI 移动时系统会按新显示器重算缩放。
+/// 停到屏幕外，并且对鼠标透明。
+///
+/// 停放的遮罩一直是「显示」状态（见模块说明），万一系统把它挪回屏幕上（macOS 在显示器增删、
+/// 远程软件建虚拟显示器时会把屏幕外的窗口拉回来），整块透明窗口就会吞掉点击、右键弹出 WebView
+/// 的「重新载入」菜单。穿透之后即使被挪回来也不碍事。[`place`] 会取消穿透。
+/// 只在 macOS 上切换：Windows 不会把屏幕外的窗口拉回来，而 Tauri 在 Windows 上切换穿透会整体
+/// 重写扩展样式（冲掉 make_tool_window 设的 WS_EX_TOOLWINDOW）并重绘边框，没必要每次截图都来一遍。
+fn park<R: Runtime>(w: &WebviewWindow<R>) {
+    #[cfg(target_os = "macos")]
+    let _ = w.set_ignore_cursor_events(true);
+    let _ = w.set_position(PARK);
+}
+
+/// 让窗口正好盖住显示器（macOS 上同时恢复接收鼠标）。
 fn place<R: Runtime>(w: &WebviewWindow<R>, m: &MonitorGeom) {
+    #[cfg(target_os = "macos")]
+    let _ = w.set_ignore_cursor_events(false);
     // macOS 的「物理像素」是点乘以各显示器自己的倍数，按窗口当前倍数换算会在不同倍数的显示器间错位；
-    // 用这个显示器自己的倍数换回点（逻辑坐标）最准
+    // 用这个显示器自己的倍数换回点（逻辑坐标）最准。逻辑坐标与倍数无关，按 wm::set_frame 的规则
+    // 先改大小再放位置（macOS 改大小时左下角不动、顶边会移动）
     #[cfg(target_os = "macos")]
     {
-        let _ = w.set_position(tauri::LogicalPosition::new(m.x as f64 / m.scale, m.y as f64 / m.scale));
         let _ = w.set_size(tauri::LogicalSize::new(m.width as f64 / m.scale, m.height as f64 / m.scale));
+        let _ = w.set_position(tauri::LogicalPosition::new(m.x as f64 / m.scale, m.y as f64 / m.scale));
     }
+    // Windows 先移位置再改尺寸：跨 DPI 移动时系统会按新显示器重算缩放
     #[cfg(not(target_os = "macos"))]
     {
         let size = PhysicalSize::new(m.width, m.height);
@@ -212,6 +229,8 @@ fn reconcile<R: Runtime>(app: &AppHandle<R>, mons: &[MonitorGeom]) -> Vec<Webvie
         let size = PhysicalSize::new(m.width, m.height);
         if w.inner_size().ok() != Some(size) {
             let _ = w.set_size(size);
+            // macOS 改大小会挪动顶边，重新停好（开始截图时随后由 place 放到显示器上）
+            park(&w);
         }
         out.push(w);
     }
@@ -305,7 +324,7 @@ pub fn end<R: Runtime>(app: &AppHandle<R>) {
     *state.inner.lock().expect("截图状态锁") = Session::default();
     for (label, w) in app.webview_windows() {
         if is_overlay(&label) {
-            let _ = w.set_position(PARK);
+            park(&w);
         }
     }
 }
@@ -314,7 +333,7 @@ pub fn end<R: Runtime>(app: &AppHandle<R>) {
 pub fn park_except<R: Runtime>(app: &AppHandle<R>, keep: &str) {
     for (label, w) in app.webview_windows() {
         if is_overlay(&label) && label != keep {
-            let _ = w.set_position(PARK);
+            park(&w);
         }
     }
 }
